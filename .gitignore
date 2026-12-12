@@ -25,3 +25,10 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# File arsip, database SQLite, dan konfigurasi PHP lokal
+*.zip
+*.rar
+/database/*.sqlite
+/database/*.sqlite-journal
+/php-user.ini

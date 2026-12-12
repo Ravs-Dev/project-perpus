@@ -36,5 +36,7 @@ class DatabaseSeeder extends Seeder
                 'member_qr_token' => 'MHS-' . Str::upper(Str::random(10)),
             ]
         );
+
+        $this->call(BookSeeder::class);
     }
 }

@@ -6,9 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('users', function (Blueprint $table) {
@@ -21,6 +18,8 @@ return new class extends Migration
             $table->enum('role', ['admin', 'mahasiswa'])->default('mahasiswa');
             $table->string('pin_manual', 6)->nullable();
             $table->string('member_qr_token')->unique()->nullable();
+            $table->timestamp('qr_expires_at')->nullable();
+            $table->timestamp('qr_verified_at')->nullable();
             $table->rememberToken();
             $table->timestamps();
         });
@@ -41,9 +40,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('users');

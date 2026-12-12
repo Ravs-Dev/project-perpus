@@ -20,6 +20,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Keep Vite assets on the current host (including Dev Tunnels).
+        // Absolute URLs based on the forwarded local host make the Vue app
+        // render as a blank page for external visitors.
+        Vite::createAssetPathsUsing(
+            fn (string $path, ?bool $secure = null): string => '/'.ltrim($path, '/'),
+        );
+
         Vite::prefetch(concurrency: 3);
     }
 }

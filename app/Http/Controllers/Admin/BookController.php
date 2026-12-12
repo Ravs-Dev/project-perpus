@@ -15,7 +15,8 @@ class BookController extends Controller
             'judul' => 'required|string|max:255',
             'penulis' => 'required|string|max:255',
             'kategori' => 'required|string|max:100',
-            'lokasi_rak' => 'required|string|max:50',
+            'penerbit' => 'required|string|max:255',
+            'daftar_isi' => 'required|string|max:16000',
             'stok' => 'required|integer|min:1',
         ]);
 
@@ -24,7 +25,8 @@ class BookController extends Controller
             'judul' => $request->judul,
             'penulis' => $request->penulis,
             'kategori' => $request->kategori,
-            'lokasi_rak' => $request->lokasi_rak,
+            'penerbit' => $request->penerbit,
+            'daftar_isi' => $request->daftar_isi,
             'stok' => $request->stok,
         ]);
 

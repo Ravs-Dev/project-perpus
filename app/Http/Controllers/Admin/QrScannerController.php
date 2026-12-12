@@ -3,125 +3,150 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\{Book, Fine, Loan, QrSession, User, VisitorLog};
-use Carbon\Carbon;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class QrScannerController extends Controller
 {
-    private function hitungDenda(Carbon $jatuhTempo, Carbon $waktuKembali): array
-    {
-        if ($waktuKembali->lessThanOrEqualTo($jatuhTempo)) {
-            return ['jam' => 0, 'total' => 0];
-        }
-
-        $jamTerlambat = (int) ceil($jatuhTempo->diffInMinutes($waktuKembali) / 60);
-
-        if ($jamTerlambat <= 3) {
-            $total = $jamTerlambat * 1000;
-        } else {
-            $total = 3000 + (($jamTerlambat - 3) * 2000);
-        }
-
-        return ['jam' => $jamTerlambat, 'total' => $total];
-    }
-
     public function verifyScan(Request $request)
     {
-        $code = $request->input('qr_code');
+        $rawCode = $request->input('qr_code')
+            ?? $request->input('token')
+            ?? $request->input('code')
+            ?? $request->input('qr_token');
 
-        // 1. Cek apakah QR adalah Kartu Anggota Tetap (Absensi Masuk Perpus)
-        $member = User::where('member_qr_token', $code)->first();
-        if ($member) {
-            VisitorLog::create([
-                'user_id' => $member->id,
-                'waktu_masuk' => now(),
-                'metode' => 'qr'
-            ]);
-
+        if (!$rawCode) {
             return response()->json([
-                'status' => 'success',
-                'type' => 'masuk',
-                'message' => "Selamat datang, {$member->name} ({$member->nim})! Kunjungan tercatat."
-            ]);
-        }
-
-        // 2. Cek apakah QR adalah Sesi Dinamis (Peminjaman / Pengembalian Buku)
-        $session = QrSession::with(['user', 'book'])
-            ->where('token', $code)
-            ->where('status', 'aktif')
-            ->first();
-
-        if (!$session || now()->greaterThan($session->expires_at)) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'QR Code tidak valid atau sesi sudah kedaluwarsa!'
+                'success' => false,
+                'message' => 'Data QR Code kosong / tidak terbaca.',
             ], 422);
         }
 
-        // Proses Peminjaman Buku
-        if ($session->jenis === 'pinjam') {
-            if ($session->book->stok < 1) {
-                return response()->json(['status' => 'error', 'message' => 'Stok buku habis!'], 400);
-            }
+        $searchValue = trim($rawCode);
+        $decoded = json_decode($searchValue, true);
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+            $searchValue = $decoded['member_qr_token']
+                ?? $decoded['token']
+                ?? $decoded['nim']
+                ?? $searchValue;
+        }
 
-            Loan::create([
-                'user_id' => $session->user_id,
-                'book_id' => $session->book_id,
-                'waktu_pinjam' => now(),
-                'waktu_jatuh_tempo' => now()->addHours(24),
-                'status' => 'dipinjam'
-            ]);
+        $mahasiswa = User::where('role', 'mahasiswa')
+            ->where(function ($q) use ($searchValue) {
+                $q->where('member_qr_token', $searchValue)
+                  ->orWhere('nim', $searchValue)
+                  ->orWhere('pin_manual', $searchValue);
+            })
+            ->first();
 
-            $session->book->decrement('stok');
-            $session->update(['status' => 'selesai']);
-
+        if (!$mahasiswa) {
             return response()->json([
-                'status' => 'success',
-                'message' => "Peminjaman berhasil: {$session->book->judul} oleh {$session->user->name}."
+                'success' => false,
+                'message' => 'QR Code tidak valid atau sudah diperbarui.',
+            ], 404);
+        }
+
+        // ANTI DOUBLE-SCAN: Jika baru saja sukses di-scan dalam 15 detik terakhir, tetap anggap sukses
+        if ($mahasiswa->qr_verified_at && Carbon::parse($mahasiswa->qr_verified_at)->diffInSeconds(now()) < 15) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Check-in berhasil! Akses dashboard ' . $mahasiswa->name . ' telah dibuka.',
+                'user' => [
+                    'id' => $mahasiswa->id,
+                    'name' => $mahasiswa->name,
+                    'nim' => $mahasiswa->nim,
+                ],
             ]);
         }
 
-        // Proses Pengembalian Buku + Cek Terlambat
-        if ($session->jenis === 'kembali') {
-            $loan = Loan::where('user_id', $session->user_id)
-                ->where('book_id', $session->book_id)
-                ->where('status', 'dipinjam')
-                ->first();
-
-            if (!$loan) {
-                return response()->json(['status' => 'error', 'message' => 'Data peminjaman aktif tidak ditemukan!'], 404);
-            }
-
-            $now = now();
-            $dendaInfo = $this->hitungDenda(Carbon::parse($loan->waktu_jatuh_tempo), $now);
-
-            $loan->update([
-                'waktu_kembali' => $now,
-                'status' => 'kembali'
-            ]);
-            $session->book->increment('stok');
-            $session->update(['status' => 'selesai']);
-
-            if ($dendaInfo['total'] > 0) {
-                Fine::create([
-                    'loan_id' => $loan->id,
-                    'user_id' => $session->user_id,
-                    'jam_terlambat' => $dendaInfo['jam'],
-                    'total_denda' => $dendaInfo['total'],
-                    'status_bayar' => 'belum_dibayar'
-                ]);
-
+        // Bandingkan waktu menggunakan UNIX timestamp agar akurat
+        if ($mahasiswa->qr_expires_at) {
+            $expiresTimestamp = Carbon::parse($mahasiswa->qr_expires_at)->timestamp;
+            if (now()->timestamp > $expiresTimestamp) {
                 return response()->json([
-                    'status' => 'warning',
-                    'message' => "Buku dikembalikan (Terlambat {$dendaInfo['jam']} jam). Denda: Rp " . number_format($dendaInfo['total'], 0, ',', '.')
-                ]);
+                    'success' => false,
+                    'message' => 'QR Code sudah kedaluwarsa. Silakan arahkan kamera ke QR terbaru!',
+                ], 422);
             }
-
-            return response()->json([
-                'status' => 'success',
-                'message' => "Buku '{$session->book->judul}' berhasil dikembalikan tepat waktu."
-            ]);
         }
+
+        return $this->completeVerification($mahasiswa, 'qr');
+    }
+
+    public function manualCheckIn(Request $request)
+    {
+        $code = $request->input('pin')
+            ?? $request->input('pin_manual')
+            ?? $request->input('nim')
+            ?? $request->input('token');
+
+        if (!$code) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Masukkan PIN atau NIM terlebih dahulu.',
+            ], 422);
+        }
+
+        $mahasiswa = User::where('role', 'mahasiswa')
+            ->where(function ($q) use ($code) {
+                $q->where('pin_manual', trim($code))
+                  ->orWhere('nim', trim($code))
+                  ->orWhere('member_qr_token', trim($code));
+            })
+            ->first();
+
+        if (!$mahasiswa) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN atau NIM mahasiswa tidak valid.',
+            ], 404);
+        }
+
+        return $this->completeVerification($mahasiswa, 'manual');
+    }
+
+    private function completeVerification(User $mahasiswa, string $method)
+    {
+        $mahasiswa->update([
+            'qr_verified_at' => now(),
+            'qr_expires_at' => null,
+        ]);
+
+        try {
+            if (Schema::hasTable('visitor_logs')) {
+                $columns = Schema::getColumnListing('visitor_logs');
+                $logData = [];
+
+                if (in_array('user_id', $columns)) $logData['user_id'] = $mahasiswa->id;
+                if (in_array('check_in_at', $columns)) $logData['check_in_at'] = now();
+                if (in_array('visited_at', $columns)) $logData['visited_at'] = now();
+                if (in_array('entry_time', $columns)) $logData['entry_time'] = now();
+                if (in_array('method', $columns)) $logData['method'] = $method;
+                if (in_array('check_in_method', $columns)) $logData['check_in_method'] = $method;
+                if (in_array('status', $columns)) $logData['status'] = 'checked_in';
+                if (in_array('created_at', $columns)) $logData['created_at'] = now();
+                if (in_array('updated_at', $columns)) $logData['updated_at'] = now();
+
+                if (!empty($logData)) {
+                    DB::table('visitor_logs')->insert($logData);
+                }
+            }
+        } catch (Throwable $e) {
+            // Abaikan error log
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Check-in berhasil! Akses dashboard ' . $mahasiswa->name . ' telah dibuka.',
+            'user' => [
+                'id' => $mahasiswa->id,
+                'name' => $mahasiswa->name,
+                'nim' => $mahasiswa->nim,
+            ],
+        ]);
     }
 }

@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class ProfileTest extends TestCase
@@ -19,6 +22,47 @@ class ProfileTest extends TestCase
             ->get('/profile');
 
         $response->assertOk();
+    }
+
+    public function test_profile_page_displays_identity_from_the_authenticated_database_user(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Mahasiswa Kampus',
+            'nim' => '202400123',
+            'role' => 'mahasiswa',
+        ]);
+
+        $this->actingAs($user)
+            ->get('/profile')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Profile/Edit')
+                ->where('profile.name', 'Mahasiswa Kampus')
+                ->where('profile.nim', '202400123')
+                ->where('profile.email', $user->email)
+                ->where('profile.role', 'mahasiswa')
+                ->where('profile.profile_photo_url', null));
+    }
+
+    public function test_user_can_upload_a_profile_photo(): void
+    {
+        Storage::fake('public');
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->patch('/profile', [
+            'name' => $user->name,
+            'email' => $user->email,
+            'profile_photo' => UploadedFile::fake()->image('profile.jpg'),
+        ]);
+
+        $response->assertSessionHasNoErrors()->assertRedirect(route('profile.edit'));
+
+        $photoPath = $user->refresh()->profile_photo_path;
+        $this->assertNotEmpty($photoPath);
+        Storage::disk('public')->assertExists($photoPath);
+
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page
+            ->where('profile.profile_photo_url', '/storage/' . $photoPath)
+            ->where('photoStatus', 'profile-photo-updated'));
     }
 
     public function test_profile_information_can_be_updated(): void

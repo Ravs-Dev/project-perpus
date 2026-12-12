@@ -30,10 +30,20 @@ class AuthenticatedSessionController extends Controller
     public function store(LoginRequest $request): RedirectResponse
     {
         $request->authenticate();
-
         $request->session()->regenerate();
 
-        return redirect()->intended(route('dashboard', absolute: false));
+        $user = $request->user();
+
+        if ($user->role === 'mahasiswa') {
+            $user->update([
+                'qr_verified_at' => null,
+                'qr_expires_at' => null,
+            ]);
+
+            return redirect()->route('mahasiswa.qr.wait');
+        }
+
+        return redirect()->intended(route('dashboard'));
     }
 
     /**
@@ -41,10 +51,15 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        if ($request->user()) {
+            $request->user()->update([
+                'qr_verified_at' => null,
+                'qr_expires_at' => null,
+            ]);
+        }
+
         Auth::guard('web')->logout();
-
         $request->session()->invalidate();
-
         $request->session()->regenerateToken();
 
         return redirect('/');
