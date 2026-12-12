@@ -42,6 +42,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/mahasiswa/wait-qr', [QrVerificationController::class, 'showQr'])->name('mahasiswa.qr.wait');
     Route::get('/mahasiswa/qr-status', [QrVerificationController::class, 'checkQrStatus'])->name('mahasiswa.qr.status');
     Route::post('/mahasiswa/qr-refresh', [QrVerificationController::class, 'refreshToken'])->name('mahasiswa.qr.refresh');
+    Route::post('/mahasiswa/qr-lock', [QrVerificationController::class, 'lockQr'])->name('mahasiswa.qr.lock');
 });
 
 // Route Khusus Admin

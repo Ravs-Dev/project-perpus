@@ -52,13 +52,29 @@ class QrVerificationController extends Controller
         ]);
     }
 
+    // Kunci ulang QR karena idle 15 menit (tanpa logout dari akun)
+    public function lockQr(Request $request)
+    {
+        $user = $request->user();
+
+        if ($user && $user->role === 'mahasiswa') {
+            $user->update([
+                'qr_verified_at' => null,
+                'qr_expires_at' => null,
+            ]);
+            $request->session()->forget('mahasiswa_last_activity');
+        }
+
+        return redirect()->route('mahasiswa.qr.wait');
+    }
+
     private function generateNewToken($user): string
     {
         $newToken = 'MHS-' . $user->id . '-' . Str::upper(Str::random(12));
 
         $user->update([
             'member_qr_token' => $newToken,
-            'qr_expires_at' => now()->addMinutes(10), // Token QR berlaku selama 10 menit
+            'qr_expires_at' => now()->addMinutes(11), // 10 menit tampil + 1 menit toleransi scan
         ]);
 
         return $newToken;

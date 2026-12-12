@@ -1,13 +1,50 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import ApplicationLogo from '@/Components/ApplicationLogo.vue';
 import Dropdown from '@/Components/Dropdown.vue';
 import DropdownLink from '@/Components/DropdownLink.vue';
 import NavLink from '@/Components/NavLink.vue';
 import ResponsiveNavLink from '@/Components/ResponsiveNavLink.vue';
-import { Link } from '@inertiajs/vue3';
+import { Link, router, usePage } from '@inertiajs/vue3';
 
 const showingNavigationDropdown = ref(false);
+const page = usePage();
+
+// --- Auto-Lock QR jika tidak ada interaksi selama 15 menit ---
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 menit
+let idleTimer = null;
+
+const triggerQrLock = () => {
+    if (page.props.auth?.user?.role !== 'mahasiswa') return;
+    if (window.location.pathname.includes('/mahasiswa/wait-qr')) return;
+
+    router.post('/mahasiswa/qr-lock', {}, { replace: true });
+};
+
+const resetIdleTimer = () => {
+    if (page.props.auth?.user?.role !== 'mahasiswa') return;
+
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(triggerQrLock, IDLE_TIMEOUT_MS);
+};
+
+const activityEvents = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+
+onMounted(() => {
+    if (page.props.auth?.user?.role === 'mahasiswa') {
+        resetIdleTimer();
+        activityEvents.forEach((event) => {
+            window.addEventListener(event, resetIdleTimer, { passive: true });
+        });
+    }
+});
+
+onUnmounted(() => {
+    if (idleTimer) clearTimeout(idleTimer);
+    activityEvents.forEach((event) => {
+        window.removeEventListener(event, resetIdleTimer);
+    });
+});
 </script>
 
 <template>
